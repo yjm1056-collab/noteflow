@@ -1,0 +1,1913 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NoteFlow — 스마트 회의록 & 아카이빙</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Inter & Pretendard Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <!-- Firebase Compat SDK (Firestore 실시간 동기화용) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Pretendard', 'Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    /* 커스텀 스크롤바 및 프린트 스타일 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(156, 163, 175, 0.4);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(156, 163, 175, 0.7);
+    }
+
+    @media print {
+      body * {
+        visibility: hidden;
+      }
+      #print-area, #print-area * {
+        visibility: visible;
+      }
+      #print-area {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        padding: 0 !important;
+        margin: 0 !important;
+        background: white !important;
+        color: black !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      textarea, input {
+        border: none !important;
+        background: transparent !important;
+        resize: none !important;
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-zinc-950 dark:text-zinc-100 font-sans antialiased selection:bg-indigo-500 selection:text-white transition-colors duration-200">
+
+  <!-- Toast Notification (alert() 대체) -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Custom Confirm Modal (confirm() 대체) -->
+  <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+    <div class="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl max-w-sm w-full p-6 shadow-2xl">
+      <div class="flex items-center gap-3 mb-3">
+        <div class="w-10 h-10 rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+          <i class="fa-solid fa-triangle-exclamation"></i>
+        </div>
+        <h3 id="confirm-title" class="text-lg font-bold text-slate-900 dark:text-white">확인</h3>
+      </div>
+      <p id="confirm-message" class="text-sm text-slate-600 dark:text-zinc-400 mb-6 leading-relaxed"></p>
+      <div class="flex justify-end gap-2">
+        <button id="confirm-cancel" class="px-4 py-2.5 rounded-xl text-sm font-medium bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 transition">취소</button>
+        <button id="confirm-ok" class="px-4 py-2.5 rounded-xl text-sm font-medium bg-rose-600 hover:bg-rose-700 text-white transition shadow-sm">삭제하기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase 클라우드 동기화 설정 모달 -->
+  <div id="firebase-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+    <div class="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+            <i class="fa-solid fa-cloud-arrow-up"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-slate-900 dark:text-white">클라우드 실시간 동기화 설정</h3>
+            <p class="text-[11px] text-slate-400">갤럭시 · 아이패드 · 회사 PC 실시간 자동 연동</p>
+          </div>
+        </div>
+        <button onclick="closeFirebaseModal()" class="p-2 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-zinc-800">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="bg-slate-50 dark:bg-zinc-800/70 rounded-xl p-3.5 text-xs text-slate-600 dark:text-zinc-300 space-y-1.5 leading-relaxed">
+        <p class="font-bold text-slate-800 dark:text-white">📌 1분 무료 세팅 방법 (Firebase Console):</p>
+        <p>1. <a href="https://console.firebase.google.com/" target="_blank" class="text-indigo-600 dark:text-indigo-400 underline font-semibold">Firebase 콘솔</a>에서 무료 프로젝트 생성 → <strong>Firestore Database</strong> 만들기 (테스트 모드 선택)</p>
+        <p>2. 프로젝트 설정(톱니바퀴) → <strong>내 앱(&lt;/&gt; 웹)</strong> 추가 후 나오는 <code>firebaseConfig</code> 객체를 아래에 그대로 붙여넣으세요.</p>
+        <p>3. <strong>동기화 방 코드(나만의 비밀번호)</strong>를 3대 기기에 똑같이 입력하면 실시간 동기화됩니다.</p>
+      </div>
+
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">1. 나만의 동기화 방 코드 (3대 기기 동일 입력)</label>
+          <input id="fb-room-code" type="text" placeholder="예: my-secret-room-2026"
+            class="w-full px-3 py-2 text-xs rounded-xl bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 focus:border-indigo-500 outline-none font-mono" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">2. Firebase Config 붙여넣기 (JSON 또는 JS 객체 그대로 가능)</label>
+          <textarea id="fb-config-input" rows="5" placeholder='const firebaseConfig = {&#10;  apiKey: "AIzaSy...",&#10;  authDomain: "...",&#10;  projectId: "..."&#10;};'
+            class="w-full px-3 py-2 text-xs rounded-xl bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 focus:border-indigo-500 outline-none font-mono"></textarea>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-zinc-800 gap-2">
+        <button onclick="disconnectFirebase()" class="px-3 py-2 rounded-xl text-xs font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition">
+          연결 해제 (로컬 모드)
+        </button>
+        <div class="flex items-center gap-2">
+          <button onclick="closeFirebaseModal()" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">취소</button>
+          <button onclick="saveAndConnectFirebase()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition">
+            저장 및 동기화 시작
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- App Layout Wrapper -->
+  <div class="flex h-screen overflow-hidden relative">
+
+    <!-- Mobile Sidebar Overlay -->
+    <div id="sidebar-overlay" onclick="toggleSidebar(false)" class="fixed inset-0 bg-black/40 z-30 hidden lg:hidden backdrop-blur-xs transition-opacity"></div>
+
+    <!-- 1. Left Sidebar: 회의록 아카이빙 목록 -->
+    <aside id="sidebar" class="fixed lg:static inset-y-0 left-0 z-40 w-80 max-w-[85vw] bg-white dark:bg-zinc-900 border-r border-slate-200 dark:border-zinc-800 flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out shrink-0 no-print">
+      
+      <!-- Brand & New Note Header -->
+      <div class="p-4 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold shadow-sm">
+            <i class="fa-solid fa-feather-pointed text-sm"></i>
+          </div>
+          <div>
+            <h1 class="font-bold text-base tracking-tight leading-none">NoteFlow</h1>
+            <span class="text-[11px] text-slate-400 dark:text-zinc-500">무제한 스마트 회의록</span>
+          </div>
+        </div>
+        <button onclick="createNewNote()" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition">
+          <i class="fa-solid fa-plus"></i>
+          <span>새 회의록</span>
+        </button>
+      </div>
+
+      <!-- Search & Tag Filter -->
+      <div class="p-3.5 border-b border-slate-100 dark:border-zinc-800/80 space-y-2.5">
+        <div class="relative">
+          <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+          <input id="search-input" type="text" placeholder="제목, 안건, 참석자 검색..." oninput="renderSidebar()"
+            class="w-full pl-8 pr-3 py-2 text-xs rounded-xl bg-slate-100 dark:bg-zinc-800 border border-transparent focus:border-indigo-500 focus:bg-white dark:focus:bg-zinc-900 outline-none transition" />
+        </div>
+        <!-- Category / Tag Filter Pills -->
+        <div id="tag-filter-list" class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+          <!-- 동적 렌더링 -->
+        </div>
+      </div>
+
+      <!-- Notes Archive List -->
+      <div id="notes-list" class="flex-1 overflow-y-auto p-2.5 space-y-1.5">
+        <!-- 동적 렌더링 -->
+      </div>
+
+      <!-- Bottom Backup / Restore / Theme Footer -->
+      <div class="p-3 border-t border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/80 space-y-2">
+        <div class="flex items-center justify-between text-[11px] text-slate-500 dark:text-zinc-400 px-1">
+          <span id="save-status" class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span> 자동 저장됨
+          </span>
+          <span id="total-notes-count">총 0건</span>
+        </div>
+        <!-- 클라우드 동기화 상태 버튼 -->
+        <button id="cloud-sync-btn" onclick="openFirebaseModal()" class="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border border-amber-200/80 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-xs font-semibold flex items-center justify-between transition">
+          <span class="flex items-center gap-1.5">
+            <i id="cloud-sync-icon" class="fa-solid fa-cloud text-amber-500"></i>
+            <span id="cloud-sync-label">클라우드 동기화 설정 (로컬 모드)</span>
+          </span>
+          <i class="fa-solid fa-gear text-[11px] opacity-70"></i>
+        </button>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button onclick="exportJSON()" class="py-2 px-2.5 rounded-xl bg-white dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 border border-slate-200 dark:border-zinc-700 text-xs font-medium flex items-center justify-center gap-1.5 transition">
+            <i class="fa-solid fa-download text-indigo-500"></i>
+            <span>JSON 백업</span>
+          </button>
+          <label class="py-2 px-2.5 rounded-xl bg-white dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 border border-slate-200 dark:border-zinc-700 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition">
+            <i class="fa-solid fa-upload text-emerald-500"></i>
+            <span>JSON 복원</span>
+            <input type="file" id="import-json-input" accept=".json" class="hidden" onchange="importJSON(event)" />
+          </label>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Area -->
+    <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
+
+      <!-- Top Utility Bar (Timer, AI Organize, Export, Theme) -->
+      <header class="bg-white/90 dark:bg-zinc-900/90 backdrop-blur-md border-b border-slate-200 dark:border-zinc-800 px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 z-20 no-print">
+        
+        <!-- Left: Mobile Hamburger + Breadcrumb -->
+        <div class="flex items-center gap-2.5">
+          <button onclick="toggleSidebar(true)" class="lg:hidden p-2.5 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-slate-200 transition" aria-label="목록 열기">
+            <i class="fa-solid fa-bars"></i>
+          </button>
+          <div class="hidden sm:flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
+            <span id="header-category-badge" class="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-semibold">기획</span>
+            <i class="fa-solid fa-chevron-right text-[10px] opacity-50"></i>
+            <span id="header-title-preview" class="font-medium text-slate-700 dark:text-zinc-200 truncate max-w-[180px] md:max-w-[260px]">회의록</span>
+          </div>
+        </div>
+
+        <!-- Center/Right: 4. 회의 타이머 위젯 + Action Buttons -->
+        <div class="flex items-center gap-2 flex-wrap ml-auto">
+          
+          <!-- Meeting Timer Widget -->
+          <div class="flex items-center gap-1.5 bg-slate-100 dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700 rounded-xl px-2.5 py-1.5">
+            <i class="fa-regular fa-clock text-indigo-600 dark:text-indigo-400 text-xs"></i>
+            <span id="timer-display" class="font-mono font-bold text-sm tabular-nums tracking-wider min-w-[46px] text-center">05:00</span>
+            
+            <!-- Preset Pills -->
+            <div class="hidden md:flex items-center gap-1 border-l border-slate-300 dark:border-zinc-600 pl-1.5 ml-0.5">
+              <button onclick="setTimerMinutes(3)" class="px-1.5 py-0.5 text-[11px] rounded-md hover:bg-white dark:hover:bg-zinc-700 font-medium transition">3분</button>
+              <button onclick="setTimerMinutes(5)" class="px-1.5 py-0.5 text-[11px] rounded-md hover:bg-white dark:hover:bg-zinc-700 font-medium transition">5분</button>
+              <button onclick="setTimerMinutes(10)" class="px-1.5 py-0.5 text-[11px] rounded-md hover:bg-white dark:hover:bg-zinc-700 font-medium transition">10분</button>
+              <button onclick="promptCustomTimer()" class="px-1.5 py-0.5 text-[11px] rounded-md hover:bg-white dark:hover:bg-zinc-700 font-medium transition" title="직접 입력">직접</button>
+            </div>
+
+            <!-- Timer Controls -->
+            <div class="flex items-center gap-1 border-l border-slate-300 dark:border-zinc-600 pl-1.5">
+              <button id="timer-toggle-btn" onclick="toggleTimer()" class="w-7 h-7 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center text-xs transition" title="시작/일시정지">
+                <i class="fa-solid fa-play"></i>
+              </button>
+              <button onclick="resetTimer()" class="w-7 h-7 rounded-lg bg-white dark:bg-zinc-700 hover:bg-slate-200 dark:hover:bg-zinc-600 text-slate-600 dark:text-zinc-200 flex items-center justify-center text-xs transition" title="초기화">
+                <i class="fa-solid fa-rotate-right"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Custom Timer Input Inline Popover (Hidden by default) -->
+          <div id="custom-timer-box" class="hidden items-center gap-1 bg-white dark:bg-zinc-800 border border-indigo-400 rounded-xl px-2 py-1 shadow-md">
+            <input id="custom-minutes-input" type="number" min="1" max="180" value="15" class="w-12 text-xs text-center bg-transparent font-bold outline-none" />
+            <span class="text-xs text-slate-400">분</span>
+            <button onclick="applyCustomTimer()" class="px-2 py-1 rounded-lg bg-indigo-600 text-white text-xs font-medium">적용</button>
+          </div>
+
+          <!-- Export & Print Buttons -->
+          <button onclick="copyMarkdown()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-xs font-semibold flex items-center gap-1.5 transition" title="마크다운 복사">
+            <i class="fa-regular fa-copy text-indigo-500"></i>
+            <span class="hidden sm:inline">마크다운 복사</span>
+          </button>
+
+          <button onclick="window.print()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-xs font-semibold flex items-center gap-1.5 transition" title="인쇄 / PDF 저장">
+            <i class="fa-solid fa-print text-slate-600 dark:text-zinc-300"></i>
+            <span class="hidden md:inline">인쇄/PDF</span>
+          </button>
+
+          <!-- Dark/Light Theme Toggle -->
+          <button onclick="toggleDarkMode()" class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 flex items-center justify-center text-slate-600 dark:text-amber-400 transition" title="다크/라이트 모드 전환">
+            <i id="theme-icon" class="fa-solid fa-moon"></i>
+          </button>
+        </div>
+      </header>
+
+      <!-- 2 & 3 & 5. Main Scrollable Editor Canvas -->
+      <main id="print-area" class="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-14 py-6 sm:py-8">
+        <div id="editor-container" class="max-w-4xl mx-auto space-y-6 pb-20">
+          
+          <!-- Top Meta Card (Title, Date, Category, Attendees) -->
+          <section class="bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 rounded-2xl p-5 sm:p-7 shadow-xs space-y-5">
+            
+            <!-- Category Tag & Delete Button -->
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2 flex-wrap">
+                <label class="text-xs font-medium text-slate-400">카테고리:</label>
+                <select id="note-category" onchange="updateCurrentNoteField('category', this.value)"
+                  class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/70 outline-none cursor-pointer">
+                  <option value="기획">기획</option>
+                  <option value="디자인">디자인</option>
+                  <option value="개발">개발</option>
+                  <option value="주간회의">주간회의</option>
+                  <option value="전략/투자">전략/투자</option>
+                  <option value="기타">기타</option>
+                </select>
+                <input id="note-custom-tag" type="text" placeholder="+ 프로젝트명 입력" onchange="updateCurrentNoteField('projectTag', this.value)"
+                  class="px-3 py-1.5 rounded-xl text-xs bg-slate-100 dark:bg-zinc-800 border border-transparent focus:border-indigo-500 outline-none w-36 transition" />
+              </div>
+
+              <button onclick="requestDeleteCurrentNote()" class="px-3 py-1.5 rounded-xl text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center gap-1.5 transition no-print">
+                <i class="fa-regular fa-trash-can"></i>
+                <span>회의록 삭제</span>
+              </button>
+            </div>
+
+            <!-- Meeting Title -->
+            <div>
+              <input id="note-title" type="text" placeholder="회의 제목을 입력하세요..." oninput="updateCurrentNoteField('title', this.value)"
+                class="w-full text-2xl sm:text-3xl font-bold bg-transparent border-none outline-none placeholder:text-slate-300 dark:placeholder:text-zinc-700 tracking-tight" />
+            </div>
+
+            <!-- Date/Time & Attendees Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-zinc-800">
+              <!-- Date & Time -->
+              <div class="flex items-center gap-3">
+                <div class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-500 shrink-0">
+                  <i class="fa-regular fa-calendar"></i>
+                </div>
+                <div class="flex-1">
+                  <label class="block text-[11px] font-medium text-slate-400 mb-0.5">회의 일시</label>
+                  <input id="note-datetime" type="datetime-local" onchange="updateCurrentNoteField('datetime', this.value)"
+                    class="w-full text-xs sm:text-sm font-medium bg-transparent outline-none text-slate-700 dark:text-zinc-200" />
+                </div>
+              </div>
+
+              <!-- Attendees Tags -->
+              <div class="flex items-start gap-3">
+                <div class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-500 shrink-0 mt-0.5">
+                  <i class="fa-solid fa-users"></i>
+                </div>
+                <div class="flex-1 min-w-0">
+                  <label class="block text-[11px] font-medium text-slate-400 mb-1">참석자 (입력 후 Enter)</label>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <div id="attendees-list" class="flex flex-wrap gap-1.5"></div>
+                    <input id="attendee-input" type="text" placeholder="+ 이름 추가" onkeydown="handleAttendeeKeydown(event)"
+                      class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 outline-none focus:ring-1 focus:ring-indigo-500 w-24 no-print" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Agenda (핵심 목표 / 안건) -->
+          <section class="bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 rounded-2xl p-5 sm:p-6 shadow-xs space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-bold flex items-center gap-2 text-slate-800 dark:text-zinc-100">
+                <span class="w-6 h-6 rounded-lg bg-amber-100 dark:bg-amber-950/80 text-amber-600 dark:text-amber-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-bullseye"></i>
+                </span>
+                <span>핵심 목표 및 안건 (Agenda)</span>
+              </h2>
+              <span class="text-[11px] text-slate-400">오늘 회의에서 반드시 다룰 주제</span>
+            </div>
+            <textarea id="note-agenda" rows="3" placeholder="1. 이번 스프린트 핵심 목표 점검&#10;2. 주요 이슈 논의 및 우선순위 확정" oninput="autoResizeTextarea(this); updateCurrentNoteField('agenda', this.value)"
+              class="w-full text-sm leading-relaxed bg-slate-50/70 dark:bg-zinc-800/50 rounded-xl p-3.5 border border-slate-200/60 dark:border-zinc-700/60 focus:border-indigo-500 outline-none transition"></textarea>
+          </section>
+
+          <!-- Discussion Notes & 5. AI Auto-Summarize Button -->
+          <section class="bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-sm font-bold flex items-center gap-2 text-slate-800 dark:text-zinc-100">
+                <span class="w-6 h-6 rounded-lg bg-blue-100 dark:bg-blue-950/80 text-blue-600 dark:text-blue-400 flex items-center justify-center text-xs">
+                  <i class="fa-regular fa-comments"></i>
+                </span>
+                <span>음성 전사 & AI 요약 노트</span>
+              </h2>
+
+              <!-- AI Auto Organize & Voice Controls -->
+              <div class="flex flex-wrap items-center gap-2 no-print">
+                <button id="voice-stt-btn" onclick="toggleSpeechToText()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition" title="음성을 실시간 텍스트로 받아쓰기">
+                  <i class="fa-solid fa-microphone-lines text-emerald-500"></i>
+                  <span>실시간 받아쓰기</span>
+                </button>
+
+                <button id="ai-organize-btn" onclick="runAiMeetingOrganizer()" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 active:scale-95 text-white text-xs font-semibold flex items-center gap-2 shadow-sm transition">
+                  <i class="fa-solid fa-wand-magic-sparkles"></i>
+                  <span>AI 회의록 자동 요약/구조화</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Voice Recorder Bar (음성 녹음 & 오디오 플레이어) -->
+            <div class="bg-slate-50 dark:bg-zinc-800/70 border border-slate-200/80 dark:border-zinc-700/80 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 no-print">
+              <div class="flex items-center gap-2.5">
+                <button id="record-toggle-btn" onclick="toggleAudioRecording()" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-xs font-semibold flex items-center gap-2 shadow-xs transition">
+                  <span id="record-dot" class="w-2 h-2 rounded-full bg-white"></span>
+                  <span id="record-btn-label">회의 녹음 + 자동요약 시작</span>
+                </button>
+                <span id="record-timer" class="font-mono text-xs font-bold text-slate-600 dark:text-zinc-300 tabular-nums px-2 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200/70 dark:border-zinc-700">00:00</span>
+                <span id="record-status-text" class="text-[11px] text-slate-400 dark:text-zinc-500 hidden sm:inline">녹음 중지 시 아래 AI 요약 노트가 자동 정리됩니다</span>
+              </div>
+
+              <!-- 녹음 완료된 오디오 트랙 리스트 -->
+              <div id="recordings-list" class="w-full space-y-2 empty:hidden pt-1 border-t border-slate-200/60 dark:border-zinc-700/60"></div>
+            </div>
+
+            <p class="text-xs text-slate-400 dark:text-zinc-500 no-print">
+              녹음 중 받아쓴 대화 내용이 이곳에 쌓이며, <strong>AI 요약 실행 시 이 칸만 요약 정리</strong>됩니다. (아래 내 수기 메모는 절대 덮어쓰지 않습니다)
+            </p>
+            <textarea id="note-notes" rows="6" placeholder="- 회의 녹음 중 실시간으로 변환된 텍스트나 전체 대화 초안이 기록됩니다." oninput="autoResizeTextarea(this); updateCurrentNoteField('notes', this.value)"
+              class="w-full text-sm leading-relaxed bg-slate-50/70 dark:bg-zinc-800/50 rounded-xl p-4 border border-slate-200/60 dark:border-zinc-700/60 focus:border-indigo-500 outline-none transition"></textarea>
+          </section>
+
+          <!-- Personal Scratchpad (AI 요약에 덮어쓰이지 않는 독립 수기 메모 칸) -->
+          <section class="bg-amber-50/40 dark:bg-amber-950/15 border border-amber-200/80 dark:border-amber-900/50 rounded-2xl p-5 sm:p-6 shadow-xs space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-sm font-bold flex items-center gap-2 text-amber-950 dark:text-amber-200">
+                <span class="w-6 h-6 rounded-lg bg-amber-500 text-white flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-pen-nib"></i>
+                </span>
+                <span>내 수기 메모 & 핵심 포인트 (AI 요약 보호 구역)</span>
+              </h2>
+              <span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-amber-100/80 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300">
+                <i class="fa-solid fa-shield-halved mr-1"></i>원본 보존됨
+              </span>
+            </div>
+            <textarea id="note-personal-memo" rows="4" placeholder="• 회의 중간에 내가 따로 적어둘 생각, 질문할 거리, 놓치면 안 되는 포인트를 자유롭게 기록하세요.&#10;• AI 요약 버튼이나 녹음 자동 정리를 돌려도 이 칸의 내용은 절대 덮어쓰이거나 수정되지 않습니다." oninput="autoResizeTextarea(this); updateCurrentNoteField('personalMemo', this.value)"
+              class="w-full text-sm leading-relaxed bg-white/85 dark:bg-zinc-900/70 rounded-xl p-3.5 border border-amber-200/80 dark:border-amber-800/50 focus:border-amber-500 outline-none transition"></textarea>
+          </section>
+
+          <!-- Key Decisions (핵심 결정사항 블록) -->
+          <section class="bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-900/60 rounded-2xl p-5 sm:p-6 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-bold flex items-center gap-2 text-emerald-900 dark:text-emerald-300">
+                <span class="w-6 h-6 rounded-lg bg-emerald-500 text-white flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-check"></i>
+                </span>
+                <span>핵심 결정사항 (Key Decisions)</span>
+              </h2>
+              <span class="text-[11px] text-emerald-700/70 dark:text-emerald-400/70">합의 완료된 최종 결론</span>
+            </div>
+            <textarea id="note-decisions" rows="3" placeholder="• 결정된 사항을 명확하게 기록하세요." oninput="autoResizeTextarea(this); updateCurrentNoteField('decisions', this.value)"
+              class="w-full text-sm leading-relaxed bg-white/80 dark:bg-zinc-900/70 rounded-xl p-3.5 border border-emerald-200/80 dark:border-emerald-800/60 focus:border-emerald-500 outline-none transition"></textarea>
+          </section>
+
+          <!-- 3. Action Items Management Table -->
+          <section class="bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="w-6 h-6 rounded-lg bg-violet-100 dark:bg-violet-950/80 text-violet-600 dark:text-violet-400 flex items-center justify-center text-xs">
+                  <i class="fa-solid fa-list-check"></i>
+                </span>
+                <h2 class="text-sm font-bold text-slate-800 dark:text-zinc-100">액션 아이템 (Action Items)</h2>
+                <span id="action-progress-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 font-semibold">0/0 완료</span>
+              </div>
+
+              <!-- Status Filter & Add Button -->
+              <div class="flex items-center gap-2 no-print">
+                <div class="flex bg-slate-100 dark:bg-zinc-800 p-1 rounded-xl text-xs font-medium">
+                  <button onclick="setActionFilter('all')" id="filter-action-all" class="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-700 shadow-2xs transition">전체</button>
+                  <button onclick="setActionFilter('pending')" id="filter-action-pending" class="px-2.5 py-1 rounded-lg text-slate-500 dark:text-zinc-400 transition">진행중</button>
+                  <button onclick="setActionFilter('done')" id="filter-action-done" class="px-2.5 py-1 rounded-lg text-slate-500 dark:text-zinc-400 transition">완료</button>
+                </div>
+                <button onclick="addActionItem()" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:hover:bg-indigo-900/70 text-indigo-600 dark:text-indigo-300 text-xs font-semibold flex items-center gap-1 transition">
+                  <i class="fa-solid fa-plus"></i>
+                  <span>할 일 추가</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Responsive Action Items Table -->
+            <div class="overflow-x-auto border border-slate-200/80 dark:border-zinc-800 rounded-xl">
+              <table class="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr class="bg-slate-50 dark:bg-zinc-800/70 border-b border-slate-200/80 dark:border-zinc-800 text-xs text-slate-500 dark:text-zinc-400">
+                    <th class="py-2.5 px-3 w-10 text-center">상태</th>
+                    <th class="py-2.5 px-3 min-w-[200px]">실행 할 일 (Task)</th>
+                    <th class="py-2.5 px-3 w-32">담당자</th>
+                    <th class="py-2.5 px-3 w-36">마감일</th>
+                    <th class="py-2.5 px-2 w-10 text-center no-print"></th>
+                  </tr>
+                </thead>
+                <tbody id="action-items-tbody" class="divide-y divide-slate-100 dark:divide-zinc-800/80">
+                  <!-- 동적 렌더링 -->
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    // ==========================================
+    // 1. 상태 관리 및 초기 샘플 데이터 (2개 기본 탑재)
+    // ==========================================
+    const STORAGE_KEY = 'noteflow_meetings_v1';
+    const THEME_KEY = 'noteflow_theme_v1';
+    const FB_SETTINGS_KEY = 'noteflow_firebase_settings_v1';
+
+    let db = null;
+    let unsubscribeFirestore = null;
+    let isRemoteUpdating = false;
+    let cloudSyncTimer = null;
+
+    const DEFAULT_NOTES = [
+      {
+        id: 'note-sample-1',
+        title: '2026 Q4 프로덕트 로드맵 & UX 개편 주간회의',
+        category: '기획',
+        projectTag: '모바일앱 2.0',
+        datetime: '2026-12-02T10:00',
+        attendees: ['김도윤(PM)', '이서연(디자인)', '박현우(개발)', '최지아(데이터)'],
+        agenda: '1. 신규 온보딩 플로우 전환율 분석 결과 공유\n2. 연말 프로모션 배너 위치 및 일정 확정\n3. 아이패드·태블릿 반응형 레이아웃 QA 일정 조율',
+        notes: '- 지난주 배포한 3단계 간편 가입 적용 후 가입 완료율이 62%에서 78%로 16%p 상승함.\n- 다만 결제 수단 등록 단계에서 이탈률이 여전히 높아 원클릭 간편결제 우선 노출이 필요함.\n- 디자인팀 이서연님이 금요일까지 결제 시트 개선 시안 2종을 피그마에 공유하기로 함.\n- 개발팀 박현우님은 다음 주 화요일까지 스테이징 서버에 반영 후 전체 QA 진행 예정.',
+        personalMemo: '• 다음 주 QA 전에 아이패드 사파리 뷰포트 높이 이슈 한 번 더 체크 요청하기\n• 프로모션 배너 디자인 시안 올라오면 경영진 공유용 캡처 따로 챙겨두기',
+        decisions: '• 원클릭 간편결제 모듈을 결제 화면 최상단으로 배치하기로 확정\n• 연말 프로모션 오픈일은 12월 15일 오전 10시로 최종 합의',
+        actionItems: [
+          { id: 'act-101', task: '결제 화면 UX 개선 시안 2종 피그마 공유', assignee: '이서연', dueDate: '2026-12-04', done: true },
+          { id: 'act-102', task: '간편결제 우선 노출 API 및 프론트 반영', assignee: '박현우', dueDate: '2026-12-08', done: false },
+          { id: 'act-103', task: '온보딩 단계별 이탈 퍼널 주간 리포트 자동화', assignee: '최지아', dueDate: '2026-12-09', done: false }
+        ],
+        updatedAt: Date.now()
+      },
+      {
+        id: 'note-sample-2',
+        title: '연말 자산배분 및 절세계좌 리밸런싱 전략 점검',
+        category: '전략/투자',
+        projectTag: '포트폴리오',
+        datetime: '2026-12-01T20:30',
+        attendees: ['나(운용)', '배우자'],
+        agenda: '1. 연간 금융소득 2,000만 원 상한선 점검\n2. ISA 만기 자금 연금저축 전환 한도 확인\n3. 단기 파킹 현금 버퍼 비중 유지 여부',
+        notes: '- 올해 누적 배당 및 이자 수령액이 약 1,820만 원으로 2,000만 원 커트라인 이내에서 안정적으로 관리 중.\n- 추가 배당이 예상되는 연말 배당락 전 일부 고배당 포지션을 S&P 500 지수 ETF로 리밸런싱하여 종합소득세 및 건보료 추가 부과를 방어하기로 함.\n- 단타 매매 계좌는 기존 시드 한도(국장 900만 원 / 미장 $1,800)를 엄격히 유지하고 수익분은 생활비 계좌로 전량 출금.',
+        personalMemo: '• 12월 배당락 직전 증권사 배당 내역서 최종 다운로드해 두기',
+        decisions: '• 금융소득 연 2,000만 원 초과 방지를 위해 초과분은 S&P 500 매도 인출 구조로 전환\n• 부부 ISA 계좌 연말 납입 한도 12월 20일 전까지 채우기 완료',
+        actionItems: [
+          { id: 'act-201', task: '연간 누적 배당·이자 내역 최종 정산', assignee: '나', dueDate: '2026-12-10', done: true },
+          { id: 'act-202', task: 'ISA 계좌 잔여 한도 추가 납입 실행', assignee: '배우자', dueDate: '2026-12-18', done: false }
+        ],
+        updatedAt: Date.now() - 86400000
+      }
+    ];
+
+    let notes = [];
+    let currentNoteId = null;
+    let selectedTagFilter = '전체';
+    let actionStatusFilter = 'all';
+
+    // 타이머 상태 변수
+    let timerSeconds = 300; // 기본 5분
+    let timerInitialSeconds = 300;
+    let timerInterval = null;
+    let isTimerRunning = false;
+
+    // 음성 녹음 및 STT 상태 변수
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let isRecordingAudio = false;
+    let recordSeconds = 0;
+    let recordInterval = null;
+    let noteRecordingsMap = {}; // { noteId: [ { id, title, url, duration, createdAt } ] }
+
+    let speechRecognition = null;
+    let isListeningSTT = false;
+
+    // ==========================================
+    // 2. 초기화 및 로컬 스토리지 연동
+    // ==========================================
+    window.onload = function () {
+      initTheme();
+      loadNotes();
+      initFirebaseFromStorage();
+      if (notes.length > 0) {
+        selectNote(notes[0].id);
+      } else {
+        createNewNote();
+      }
+      renderSidebar();
+      updateTimerDisplay();
+    };
+
+    function initTheme() {
+      const savedTheme = localStorage.getItem(THEME_KEY);
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
+        document.documentElement.classList.add('dark');
+        document.getElementById('theme-icon').className = 'fa-solid fa-sun';
+      } else {
+        document.documentElement.classList.remove('dark');
+        document.getElementById('theme-icon').className = 'fa-solid fa-moon';
+      }
+    }
+
+    function toggleDarkMode() {
+      const isDark = document.documentElement.classList.toggle('dark');
+      localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+      document.getElementById('theme-icon').className = isDark ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+    }
+
+    function loadNotes() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            notes = parsed;
+            return;
+          }
+        }
+      } catch (e) {
+        console.error('회의록 로드 오류:', e);
+      }
+      notes = JSON.parse(JSON.stringify(DEFAULT_NOTES));
+      saveNotes();
+    }
+
+    function saveNotes() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+        const statusEl = document.getElementById('save-status');
+        if (statusEl) {
+          statusEl.innerHTML = db
+            ? `<span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></span> 클라우드 동기화 중...`
+            : `<span class="w-2 h-2 rounded-full bg-emerald-500"></span> 방금 자동 저장됨`;
+        }
+        if (db && !isRemoteUpdating) {
+          scheduleCloudSync();
+        }
+      } catch (e) {
+        showToast('저장 공간이 부족하여 로컬 저장에 실패했습니다.', 'error');
+      }
+    }
+
+    // ==========================================
+    // 2-1. Firebase Firestore 실시간 클라우드 동기화
+    // ==========================================
+    function openFirebaseModal() {
+      const saved = getSavedFirebaseSettings();
+      if (saved) {
+        document.getElementById('fb-room-code').value = saved.roomCode || '';
+        document.getElementById('fb-config-input').value = saved.rawConfig || '';
+      }
+      const modal = document.getElementById('firebase-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeFirebaseModal() {
+      const modal = document.getElementById('firebase-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function getSavedFirebaseSettings() {
+      try {
+        const raw = localStorage.getItem(FB_SETTINGS_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function parseFirebaseConfigInput(rawText) {
+      let cleaned = rawText.trim();
+      // const firebaseConfig = { ... }; 형태도 자동 추출
+      const braceStart = cleaned.indexOf('{');
+      const braceEnd = cleaned.lastIndexOf('}');
+      if (braceStart !== -1 && braceEnd !== -1) {
+        cleaned = cleaned.slice(braceStart, braceEnd + 1);
+      }
+      // JS 객체 키 따옴표 보정 후 JSON 파싱
+      const jsonReady = cleaned
+        .replace(/\/\/.*$/gm, '')
+        .replace(/(['"])?([a-zA-Z0-9_]+)(['"])?\s*:/g, '"$2":')
+        .replace(/'/g, '"')
+        .replace(/,\s*}/g, '}');
+      return JSON.parse(jsonReady);
+    }
+
+    function saveAndConnectFirebase() {
+      const roomCode = (document.getElementById('fb-room-code').value || '').trim();
+      const rawConfig = (document.getElementById('fb-config-input').value || '').trim();
+
+      if (!roomCode || roomCode.length < 4) {
+        showToast('동기화 방 코드를 4자 이상 입력해 주세요.', 'warning');
+        return;
+      }
+      if (!rawConfig) {
+        showToast('Firebase Config 내용을 붙여넣어 주세요.', 'warning');
+        return;
+      }
+
+      try {
+        const parsedConfig = parseFirebaseConfigInput(rawConfig);
+        if (!parsedConfig.projectId || !parsedConfig.apiKey) {
+          throw new Error('apiKey 또는 projectId가 누락되었습니다.');
+        }
+
+        localStorage.setItem(
+          FB_SETTINGS_KEY,
+          JSON.stringify({ roomCode, rawConfig, config: parsedConfig })
+        );
+
+        connectFirebase(parsedConfig, roomCode, true);
+        closeFirebaseModal();
+      } catch (err) {
+        console.error('Firebase Config 파싱 오류:', err);
+        showToast('Firebase Config 형식이 올바르지 않습니다. 중괄호 전체를 복사해 넣어주세요.', 'error');
+      }
+    }
+
+    function initFirebaseFromStorage() {
+      const saved = getSavedFirebaseSettings();
+      if (saved && saved.config && saved.roomCode) {
+        connectFirebase(saved.config, saved.roomCode, false);
+      }
+    }
+
+    function connectFirebase(config, roomCode, isManualConnect = false) {
+      try {
+        if (typeof firebase === 'undefined') {
+          showToast('Firebase SDK가 아직 로드되지 않았습니다. 잠시 후 다시 시도해 주세요.', 'error');
+          return;
+        }
+
+        if (unsubscribeFirestore) {
+          unsubscribeFirestore();
+          unsubscribeFirestore = null;
+        }
+
+        const app = firebase.apps.length ? firebase.app() : firebase.initializeApp(config);
+        db = firebase.firestore(app);
+
+        const docRef = db.collection('noteflow_rooms').doc(roomCode);
+
+        // 실시간 리스너 구독 (다른 기기에서 수정 시 즉시 반영)
+        unsubscribeFirestore = docRef.onSnapshot(
+          (docSnap) => {
+            if (docSnap.exists) {
+              const cloudData = docSnap.data();
+              if (Array.isArray(cloudData.notes) && cloudData.notes.length > 0) {
+                const localLatest = Math.max(...notes.map((n) => n.updatedAt || 0), 0);
+                const cloudLatest = cloudData.updatedAt || 0;
+
+                if (cloudLatest > localLatest || isManualConnect) {
+                  isRemoteUpdating = true;
+                  notes = cloudData.notes;
+                  localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+
+                  if (notes.some((n) => n.id === currentNoteId)) {
+                    refreshCurrentEditorInputs();
+                  } else if (notes.length > 0) {
+                    selectNote(notes[0].id);
+                  }
+                  renderSidebar();
+                  isRemoteUpdating = false;
+                }
+              }
+            } else {
+              // 클라우드에 처음 연결된 경우 현재 로컬 회의록 즉시 업로드
+              pushNotesToCloud(roomCode);
+            }
+
+            updateCloudStatusUI(true, roomCode);
+            const statusEl = document.getElementById('save-status');
+            if (statusEl) {
+              statusEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-indigo-500"></span> 클라우드 동기화 완료`;
+            }
+          },
+          (err) => {
+            console.error('Firestore 동기화 오류:', err);
+            updateCloudStatusUI(false);
+            showToast('Firebase 연결 오류: Firestore 권한 규칙(테스트 모드)을 확인해 주세요.', 'error');
+          }
+        );
+
+        if (isManualConnect) {
+          showToast(`☁️ '${roomCode}' 클라우드 방에 실시간 연결되었습니다!`);
+        }
+      } catch (e) {
+        console.error('Firebase 초기화 실패:', e);
+        showToast('Firebase 초기화 중 오류가 발생했습니다.', 'error');
+      }
+    }
+
+    function scheduleCloudSync() {
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = setTimeout(() => {
+        const saved = getSavedFirebaseSettings();
+        if (db && saved?.roomCode) {
+          pushNotesToCloud(saved.roomCode);
+        }
+      }, 800);
+    }
+
+    async function pushNotesToCloud(roomCode) {
+      if (!db || !roomCode) return;
+      try {
+        await db.collection('noteflow_rooms').doc(roomCode).set({
+          notes: notes,
+          updatedAt: Date.now()
+        });
+        const statusEl = document.getElementById('save-status');
+        if (statusEl) {
+          statusEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-indigo-500"></span> 클라우드 동기화 완료`;
+        }
+      } catch (e) {
+        console.error('클라우드 업로드 실패:', e);
+      }
+    }
+
+    function disconnectFirebase() {
+      if (unsubscribeFirestore) {
+        unsubscribeFirestore();
+        unsubscribeFirestore = null;
+      }
+      db = null;
+      localStorage.removeItem(FB_SETTINGS_KEY);
+      updateCloudStatusUI(false);
+      closeFirebaseModal();
+      showToast('클라우드 연결이 해제되어 로컬 저장 모드로 전환되었습니다.');
+    }
+
+    function updateCloudStatusUI(connected, roomCode = '') {
+      const btn = document.getElementById('cloud-sync-btn');
+      const icon = document.getElementById('cloud-sync-icon');
+      const label = document.getElementById('cloud-sync-label');
+      if (!btn) return;
+
+      if (connected) {
+        btn.className = 'w-full py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center justify-between transition';
+        icon.className = 'fa-solid fa-cloud-check text-indigo-600 dark:text-indigo-400';
+        label.textContent = `동기화 ON (${roomCode})`;
+      } else {
+        btn.className = 'w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border border-amber-200/80 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-xs font-semibold flex items-center justify-between transition';
+        icon.className = 'fa-solid fa-cloud text-amber-500';
+        label.textContent = '클라우드 동기화 설정 (로컬 모드)';
+      }
+    }
+
+    function refreshCurrentEditorInputs() {
+      const note = getCurrentNote();
+      if (!note) return;
+      document.getElementById('note-title').value = note.title || '';
+      document.getElementById('note-category').value = note.category || '기획';
+      document.getElementById('note-custom-tag').value = note.projectTag || '';
+      document.getElementById('note-datetime').value = note.datetime || '';
+      document.getElementById('note-agenda').value = note.agenda || '';
+      document.getElementById('note-notes').value = note.notes || '';
+      document.getElementById('note-personal-memo').value = note.personalMemo || '';
+      document.getElementById('note-decisions').value = note.decisions || '';
+      renderAttendees();
+      renderActionItems();
+    }
+
+    function getCurrentNote() {
+      return notes.find((n) => n.id === currentNoteId) || null;
+    }
+
+    // ==========================================
+    // 3. 사이드바 아카이빙 목록 & 검색/필터
+    // ==========================================
+    function renderSidebar() {
+      const searchQuery = (document.getElementById('search-input').value || '').toLowerCase().trim();
+      const tagListEl = document.getElementById('tag-filter-list');
+      const notesListEl = document.getElementById('notes-list');
+
+      // 카테고리 목록 추출
+      const categories = ['전체', ...new Set(notes.map((n) => n.category).filter(Boolean))];
+      tagListEl.innerHTML = categories
+        .map((cat) => {
+          const active = selectedTagFilter === cat;
+          return `<button onclick="setTagFilter('${cat}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition ${
+            active
+              ? 'bg-indigo-600 text-white shadow-2xs'
+              : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-200 dark:hover:bg-zinc-700'
+          }">${cat}</button>`;
+        })
+        .join('');
+
+      // 필터링 적용
+      const filtered = notes
+        .filter((note) => {
+          const matchCat = selectedTagFilter === '전체' || note.category === selectedTagFilter;
+          const haystack = `${note.title} ${note.agenda} ${note.notes} ${note.projectTag || ''} ${(note.attendees || []).join(' ')}`.toLowerCase();
+          const matchSearch = !searchQuery || haystack.includes(searchQuery);
+          return matchCat && matchSearch;
+        })
+        .sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
+
+      document.getElementById('total-notes-count').textContent = `총 ${notes.length}건`;
+
+      if (filtered.length === 0) {
+        notesListEl.innerHTML = `
+          <div class="text-center py-10 px-4 text-xs text-slate-400 dark:text-zinc-500 space-y-2">
+            <i class="fa-regular fa-folder-open text-2xl opacity-50"></i>
+            <p>조건에 맞는 회의록이 없습니다.</p>
+          </div>`;
+        return;
+      }
+
+      notesListEl.innerHTML = filtered
+        .map((note) => {
+          const isSelected = note.id === currentNoteId;
+          const dateStr = formatDisplayDate(note.datetime);
+          const doneCount = (note.actionItems || []).filter((a) => a.done).length;
+          const totalCount = (note.actionItems || []).length;
+
+          return `
+            <div onclick="selectNote('${note.id}')" class="group p-3 rounded-xl cursor-pointer border transition-all ${
+              isSelected
+                ? 'bg-indigo-50/90 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-800 shadow-2xs'
+                : 'bg-transparent border-transparent hover:bg-slate-100/80 dark:hover:bg-zinc-800/60'
+            }">
+              <div class="flex items-center justify-between gap-1.5 mb-1">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white dark:bg-zinc-800 text-indigo-600 dark:text-indigo-400 border border-slate-200/70 dark:border-zinc-700 shrink-0">
+                    ${escapeHtml(note.category || '기타')}
+                  </span>
+                  ${
+                    note.projectTag
+                      ? `<span class="text-[10px] text-slate-500 dark:text-zinc-400 truncate">#${escapeHtml(note.projectTag)}</span>`
+                      : ''
+                  }
+                </div>
+                <span class="text-[10px] text-slate-400 dark:text-zinc-500 shrink-0">${dateStr}</span>
+              </div>
+              <h3 class="text-xs sm:text-sm font-bold truncate ${
+                isSelected ? 'text-indigo-950 dark:text-white' : 'text-slate-800 dark:text-zinc-200'
+              }">
+                ${escapeHtml(note.title || '제목 없는 회의록')}
+              </h3>
+              <div class="flex items-center justify-between mt-1.5 text-[11px] text-slate-400 dark:text-zinc-500">
+                <span class="truncate max-w-[160px]">${
+                  (note.attendees || []).length > 0 ? note.attendees.join(', ') : '참석자 미지정'
+                }</span>
+                ${
+                  totalCount > 0
+                    ? `<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-200/60 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">할일 ${doneCount}/${totalCount}</span>`
+                    : ''
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    function setTagFilter(cat) {
+      selectedTagFilter = cat;
+      renderSidebar();
+    }
+
+    function toggleSidebar(open) {
+      const sidebar = document.getElementById('sidebar');
+      const overlay = document.getElementById('sidebar-overlay');
+      if (open) {
+        sidebar.classList.remove('-translate-x-full');
+        overlay.classList.remove('hidden');
+      } else {
+        sidebar.classList.add('-translate-x-full');
+        overlay.classList.add('hidden');
+      }
+    }
+
+    // ==========================================
+    // 4. 회의록 생성 / 선택 / 수정 / 삭제
+    // ==========================================
+    function createNewNote() {
+      const now = new Date();
+      const tzOffset = now.getTimezoneOffset() * 60000;
+      const localISOTime = new Date(now - tzOffset).toISOString().slice(0, 16);
+
+      const newNote = {
+        id: 'note-' + Date.now(),
+        title: '',
+        category: '기획',
+        projectTag: '',
+        datetime: localISOTime,
+        attendees: [],
+        agenda: '',
+        notes: '',
+        personalMemo: '',
+        decisions: '',
+        actionItems: [],
+        updatedAt: Date.now()
+      };
+
+      notes.unshift(newNote);
+      saveNotes();
+      selectNote(newNote.id);
+      toggleSidebar(false);
+      showToast('새 회의록이 생성되었습니다.');
+      setTimeout(() => document.getElementById('note-title').focus(), 50);
+    }
+
+    function selectNote(id) {
+      currentNoteId = id;
+      const note = getCurrentNote();
+      if (!note) return;
+
+      document.getElementById('note-title').value = note.title || '';
+      document.getElementById('note-category').value = note.category || '기획';
+      document.getElementById('note-custom-tag').value = note.projectTag || '';
+      document.getElementById('note-datetime').value = note.datetime || '';
+      document.getElementById('note-agenda').value = note.agenda || '';
+      document.getElementById('note-notes').value = note.notes || '';
+      document.getElementById('note-personal-memo').value = note.personalMemo || '';
+      document.getElementById('note-decisions').value = note.decisions || '';
+
+      // 상단 브레드크럼 업데이트
+      document.getElementById('header-category-badge').textContent = note.category || '기획';
+      document.getElementById('header-title-preview').textContent = note.title || '제목 없는 회의록';
+
+      // Textarea 높이 자동 맞춤
+      ['note-agenda', 'note-notes', 'note-personal-memo', 'note-decisions'].forEach((elId) => {
+        autoResizeTextarea(document.getElementById(elId));
+      });
+
+      renderAttendees();
+      renderActionItems();
+      renderRecordings();
+      renderSidebar();
+      toggleSidebar(false);
+    }
+
+    function updateCurrentNoteField(field, value) {
+      const note = getCurrentNote();
+      if (!note) return;
+      note[field] = value;
+      note.updatedAt = Date.now();
+
+      if (field === 'title') {
+        document.getElementById('header-title-preview').textContent = value || '제목 없는 회의록';
+      }
+      if (field === 'category') {
+        document.getElementById('header-category-badge').textContent = value;
+      }
+
+      saveNotes();
+      renderSidebar();
+    }
+
+    function requestDeleteCurrentNote() {
+      const note = getCurrentNote();
+      if (!note) return;
+
+      showConfirmModal(
+        '회의록 삭제',
+        `'${note.title || '제목 없는 회의록'}'을(를) 영구적으로 삭제할까요?`,
+        () => {
+          notes = notes.filter((n) => n.id !== note.id);
+          saveNotes();
+          if (notes.length > 0) {
+            selectNote(notes[0].id);
+          } else {
+            createNewNote();
+          }
+          renderSidebar();
+          showToast('회의록이 삭제되었습니다.');
+        }
+      );
+    }
+
+    // 참석자 관리
+    function renderAttendees() {
+      const note = getCurrentNote();
+      const container = document.getElementById('attendees-list');
+      if (!note) return;
+
+      container.innerHTML = (note.attendees || [])
+        .map(
+          (person, idx) => `
+          <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60">
+            ${escapeHtml(person)}
+            <button onclick="removeAttendee(${idx})" class="hover:text-rose-500 ml-0.5 no-print" aria-label="제거">
+              <i class="fa-solid fa-xmark text-[10px]"></i>
+            </button>
+          </span>
+        `
+        )
+        .join('');
+    }
+
+    function handleAttendeeKeydown(e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const input = e.target;
+        const val = input.value.trim();
+        if (!val) return;
+        const note = getCurrentNote();
+        if (!note.attendees) note.attendees = [];
+        if (!note.attendees.includes(val)) {
+          note.attendees.push(val);
+          saveNotes();
+          renderAttendees();
+          renderSidebar();
+        }
+        input.value = '';
+      }
+    }
+
+    function removeAttendee(idx) {
+      const note = getCurrentNote();
+      if (!note) return;
+      note.attendees.splice(idx, 1);
+      saveNotes();
+      renderAttendees();
+      renderSidebar();
+    }
+
+    // ==========================================
+    // 5. 액션 아이템 (Action Items) 관리 표
+    // ==========================================
+    function setActionFilter(filter) {
+      actionStatusFilter = filter;
+      ['all', 'pending', 'done'].forEach((f) => {
+        const btn = document.getElementById(`filter-action-${f}`);
+        if (f === filter) {
+          btn.className = 'px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow-2xs transition';
+        } else {
+          btn.className = 'px-2.5 py-1 rounded-lg text-slate-500 dark:text-zinc-400 transition';
+        }
+      });
+      renderActionItems();
+    }
+
+    function addActionItem(preset = null) {
+      const note = getCurrentNote();
+      if (!note) return;
+      if (!note.actionItems) note.actionItems = [];
+
+      const defaultDue = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+      note.actionItems.push({
+        id: 'act-' + Date.now() + Math.floor(Math.random() * 1000),
+        task: preset?.task || '',
+        assignee: preset?.assignee || '',
+        dueDate: preset?.dueDate || defaultDue,
+        done: false
+      });
+
+      saveNotes();
+      renderActionItems();
+      renderSidebar();
+    }
+
+    function updateActionItem(id, field, value) {
+      const note = getCurrentNote();
+      if (!note) return;
+      const item = (note.actionItems || []).find((a) => a.id === id);
+      if (!item) return;
+      item[field] = value;
+      saveNotes();
+      if (field === 'done') {
+        renderActionItems();
+        renderSidebar();
+      }
+    }
+
+    function deleteActionItem(id) {
+      const note = getCurrentNote();
+      if (!note) return;
+      note.actionItems = (note.actionItems || []).filter((a) => a.id !== id);
+      saveNotes();
+      renderActionItems();
+      renderSidebar();
+    }
+
+    function renderActionItems() {
+      const note = getCurrentNote();
+      const tbody = document.getElementById('action-items-tbody');
+      if (!note) return;
+
+      const allItems = note.actionItems || [];
+      const doneCount = allItems.filter((i) => i.done).length;
+      document.getElementById('action-progress-badge').textContent = `${doneCount}/${allItems.length} 완료`;
+
+      const visibleItems = allItems.filter((item) => {
+        if (actionStatusFilter === 'pending') return !item.done;
+        if (actionStatusFilter === 'done') return item.done;
+        return true;
+      });
+
+      if (visibleItems.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="5" class="py-8 text-center text-xs text-slate-400 dark:text-zinc-500">
+              등록된 액션 아이템이 없습니다. 우측 상단 <strong>'+ 할 일 추가'</strong>를 눌러보세요.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = visibleItems
+        .map(
+          (item) => `
+          <tr class="group hover:bg-slate-50/80 dark:hover:bg-zinc-800/40 transition ${item.done ? 'opacity-60' : ''}">
+            <td class="py-2.5 px-3 text-center">
+              <input type="checkbox" ${item.done ? 'checked' : ''} onchange="updateActionItem('${item.id}', 'done', this.checked)"
+                class="w-4 h-4 rounded-md accent-indigo-600 cursor-pointer" />
+            </td>
+            <td class="py-2 px-3">
+              <input type="text" value="${escapeHtml(item.task)}" placeholder="실행할 업무 내용 입력..."
+                onchange="updateActionItem('${item.id}', 'task', this.value)"
+                class="w-full bg-transparent outline-none text-xs sm:text-sm ${item.done ? 'line-through text-slate-400' : ''}" />
+            </td>
+            <td class="py-2 px-3">
+              <input type="text" value="${escapeHtml(item.assignee)}" placeholder="담당자"
+                onchange="updateActionItem('${item.id}', 'assignee', this.value)"
+                class="w-full bg-slate-100/70 dark:bg-zinc-800 rounded-lg px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-indigo-500" />
+            </td>
+            <td class="py-2 px-3">
+              <input type="date" value="${item.dueDate || ''}"
+                onchange="updateActionItem('${item.id}', 'dueDate', this.value)"
+                class="w-full bg-transparent text-xs text-slate-600 dark:text-zinc-300 outline-none" />
+            </td>
+            <td class="py-2 px-2 text-center no-print">
+              <button onclick="deleteActionItem('${item.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition" title="삭제">
+                <i class="fa-solid fa-trash-can text-xs"></i>
+              </button>
+            </td>
+          </tr>
+        `
+        )
+        .join('');
+    }
+
+    // ==========================================
+    // 6. 회의 타이머 위젯 + 종료 알림음 (Web Audio API)
+    // ==========================================
+    function setTimerMinutes(mins) {
+      stopTimer();
+      timerInitialSeconds = mins * 60;
+      timerSeconds = timerInitialSeconds;
+      updateTimerDisplay();
+      showToast(`타이머가 ${mins}분으로 설정되었습니다.`);
+    }
+
+    function promptCustomTimer() {
+      const box = document.getElementById('custom-timer-box');
+      box.classList.toggle('hidden');
+      box.classList.toggle('flex');
+      document.getElementById('custom-minutes-input').focus();
+    }
+
+    function applyCustomTimer() {
+      const val = parseInt(document.getElementById('custom-minutes-input').value, 10);
+      if (val && val > 0 && val <= 180) {
+        setTimerMinutes(val);
+      }
+      const box = document.getElementById('custom-timer-box');
+      box.classList.add('hidden');
+      box.classList.remove('flex');
+    }
+
+    function toggleTimer() {
+      if (isTimerRunning) {
+        stopTimer();
+      } else {
+        if (timerSeconds <= 0) timerSeconds = timerInitialSeconds;
+        isTimerRunning = true;
+        document.getElementById('timer-toggle-btn').innerHTML = '<i class="fa-solid fa-pause"></i>';
+        timerInterval = setInterval(() => {
+          timerSeconds--;
+          updateTimerDisplay();
+          if (timerSeconds <= 0) {
+            stopTimer();
+            playTimerAlarm();
+            showToast('⏰ 설정한 회의 타이머 시간이 종료되었습니다!', 'warning');
+          }
+        }, 1000);
+      }
+    }
+
+    function stopTimer() {
+      isTimerRunning = false;
+      clearInterval(timerInterval);
+      timerInterval = null;
+      document.getElementById('timer-toggle-btn').innerHTML = '<i class="fa-solid fa-play"></i>';
+    }
+
+    function resetTimer() {
+      stopTimer();
+      timerSeconds = timerInitialSeconds;
+      updateTimerDisplay();
+    }
+
+    function updateTimerDisplay() {
+      const m = Math.floor(timerSeconds / 60);
+      const s = timerSeconds % 60;
+      const display = document.getElementById('timer-display');
+      display.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      if (timerSeconds <= 10 && timerSeconds > 0) {
+        display.classList.add('text-rose-500');
+      } else {
+        display.classList.remove('text-rose-500');
+      }
+    }
+
+    function playTimerAlarm() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        const notesFreq = [523.25, 659.25, 783.99, 1046.5];
+        notesFreq.forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.16);
+          gain.gain.setValueAtTime(0.18, ctx.currentTime + i * 0.16);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.16 + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + i * 0.16);
+          osc.stop(ctx.currentTime + i * 0.16 + 0.36);
+        });
+      } catch (e) {
+        console.warn('오디오 재생 제한됨:', e);
+      }
+    }
+
+    // ==========================================
+    // 6-1. 회의 음성 녹음 (MediaRecorder) & 실시간 받아쓰기 (Web Speech API)
+    // ==========================================
+    async function toggleAudioRecording() {
+      if (isRecordingAudio) {
+        stopAudioRecording(true);
+        return;
+      }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('현재 브라우저에서는 마이크 녹음을 지원하지 않습니다.', 'error');
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioChunks = [];
+        mediaRecorder = new MediaRecorder(stream);
+
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            audioChunks.push(event.data);
+          }
+        };
+
+        mediaRecorder.onstop = async () => {
+          const mimeType = mediaRecorder.mimeType || 'audio/webm';
+          const blob = new Blob(audioChunks, { type: mimeType });
+          const audioUrl = URL.createObjectURL(blob);
+          const ext = mimeType.includes('mp4') ? 'm4a' : 'webm';
+
+          if (!noteRecordingsMap[currentNoteId]) {
+            noteRecordingsMap[currentNoteId] = [];
+          }
+
+          const recIndex = noteRecordingsMap[currentNoteId].length + 1;
+          const m = String(Math.floor(recordSeconds / 60)).padStart(2, '0');
+          const s = String(recordSeconds % 60).padStart(2, '0');
+
+          noteRecordingsMap[currentNoteId].unshift({
+            id: 'rec-' + Date.now(),
+            title: `회의 녹음 #${recIndex}`,
+            url: audioUrl,
+            ext: ext,
+            duration: `${m}:${s}`,
+            createdAt: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+          });
+
+          stream.getTracks().forEach((track) => track.stop());
+          renderRecordings();
+
+          // 녹음 종료 후 텍스트가 있으면 AI 자동 요약/구조화 즉시 실행
+          const currentNotesText = (getCurrentNote()?.notes || '').trim();
+          if (currentNotesText) {
+            showToast('🎙️ 녹음 저장 완료! 이어서 AI 회의록 자동 요약을 실행합니다...');
+            await runAiMeetingOrganizer();
+          } else {
+            showToast('🎙️ 회의 녹음이 저장되었습니다. (인식된 음성이 없어 요약은 건너뛰었습니다)', 'warning');
+          }
+        };
+
+        mediaRecorder.start();
+        isRecordingAudio = true;
+        recordSeconds = 0;
+        updateRecordTimerDisplay();
+
+        // 녹음 시작 시 실시간 음성 받아쓰기(STT)도 함께 자동 활성화
+        if (!isListeningSTT) {
+          startSpeechToText(true);
+        }
+
+        const btn = document.getElementById('record-toggle-btn');
+        const dot = document.getElementById('record-dot');
+        const label = document.getElementById('record-btn-label');
+        btn.classList.remove('bg-rose-600', 'hover:bg-rose-700');
+        btn.classList.add('bg-zinc-900', 'dark:bg-rose-600');
+        dot.classList.add('animate-ping', 'bg-rose-400');
+        label.textContent = '녹음 중지 및 자동 요약';
+
+        recordInterval = setInterval(() => {
+          recordSeconds++;
+          updateRecordTimerDisplay();
+        }, 1000);
+
+        showToast('🔴 회의 녹음 및 실시간 받아쓰기를 시작합니다.');
+      } catch (err) {
+        console.error('마이크 접근 오류:', err);
+        showToast('마이크 권한이 차단되었거나 장치를 찾을 수 없습니다.', 'error');
+      }
+    }
+
+    function stopAudioRecording(fromButton = false) {
+      isRecordingAudio = false;
+      clearInterval(recordInterval);
+      recordInterval = null;
+
+      // 함께 동작 중이던 실시간 음성 받아쓰기도 종료
+      if (isListeningSTT && speechRecognition) {
+        try {
+          speechRecognition.stop();
+        } catch (e) {}
+      }
+
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+
+      const btn = document.getElementById('record-toggle-btn');
+      const dot = document.getElementById('record-dot');
+      const label = document.getElementById('record-btn-label');
+      btn.classList.add('bg-rose-600', 'hover:bg-rose-700');
+      btn.classList.remove('bg-zinc-900');
+      dot.classList.remove('animate-ping', 'bg-rose-400');
+      label.textContent = '회의 녹음 + 자동요약 시작';
+    }
+
+    function updateRecordTimerDisplay() {
+      const m = String(Math.floor(recordSeconds / 60)).padStart(2, '0');
+      const s = String(recordSeconds % 60).padStart(2, '0');
+      document.getElementById('record-timer').textContent = `${m}:${s}`;
+    }
+
+    function renderRecordings() {
+      const listEl = document.getElementById('recordings-list');
+      if (!listEl) return;
+      const list = noteRecordingsMap[currentNoteId] || [];
+
+      if (list.length === 0) {
+        listEl.innerHTML = '';
+        return;
+      }
+
+      listEl.innerHTML = list
+        .map(
+          (rec) => `
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-700 rounded-xl px-3 py-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-6 h-6 rounded-lg bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center text-xs shrink-0">
+                <i class="fa-solid fa-waveform-lines fa-volume-high"></i>
+              </span>
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-slate-800 dark:text-zinc-100 truncate">${escapeHtml(rec.title)}</p>
+                <p class="text-[10px] text-slate-400">${rec.createdAt} · 길이 ${rec.duration}</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+              <audio controls src="${rec.url}" class="h-8 max-w-[200px] sm:max-w-[240px]"></audio>
+              <a href="${rec.url}" download="${escapeHtml(rec.title)}.${rec.ext}" class="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 text-xs transition" title="녹음 파일 다운로드">
+                <i class="fa-solid fa-download"></i>
+              </a>
+              <button onclick="deleteRecording('${rec.id}')" class="p-2 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs transition" title="녹음 삭제">
+                <i class="fa-solid fa-trash-can"></i>
+              </button>
+            </div>
+          </div>
+        `
+        )
+        .join('');
+    }
+
+    function deleteRecording(recId) {
+      if (!noteRecordingsMap[currentNoteId]) return;
+      const target = noteRecordingsMap[currentNoteId].find((r) => r.id === recId);
+      if (target && target.url) {
+        URL.revokeObjectURL(target.url);
+      }
+      noteRecordingsMap[currentNoteId] = noteRecordingsMap[currentNoteId].filter((r) => r.id !== recId);
+      renderRecordings();
+      showToast('녹음 트랙이 삭제되었습니다.');
+    }
+
+    // 실시간 음성 받아쓰기 (Speech-to-Text)
+    function toggleSpeechToText() {
+      if (isListeningSTT && speechRecognition) {
+        speechRecognition.stop();
+        return;
+      }
+      startSpeechToText(false);
+    }
+
+    function startSpeechToText(silentMode = false) {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        if (!silentMode) {
+          showToast('현재 브라우저에서는 실시간 음성 인식을 지원하지 않습니다. (Chrome/Safari 권장)', 'warning');
+        }
+        return;
+      }
+
+      speechRecognition = new SpeechRecognition();
+      speechRecognition.lang = 'ko-KR';
+      speechRecognition.continuous = true;
+      speechRecognition.interimResults = false;
+
+      const btn = document.getElementById('voice-stt-btn');
+
+      speechRecognition.onstart = () => {
+        isListeningSTT = true;
+        btn.classList.remove('bg-slate-100', 'dark:bg-zinc-800', 'text-slate-700', 'dark:text-zinc-200');
+        btn.classList.add('bg-emerald-600', 'text-white');
+        btn.innerHTML = '<i class="fa-solid fa-microphone fa-beat"></i><span>받아쓰기 중지</span>';
+        if (!silentMode) {
+          showToast('🗣️ 말씀하시면 논의 내용 칸에 자동으로 텍스트가 입력됩니다.');
+        }
+      };
+
+      speechRecognition.onresult = (event) => {
+        const note = getCurrentNote();
+        if (!note) return;
+        let transcript = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          if (event.results[i].isFinal) {
+            transcript += event.results[i][0].transcript.trim() + ' ';
+          }
+        }
+        if (transcript.trim()) {
+          const notesEl = document.getElementById('note-notes');
+          const prefix = notesEl.value && !notesEl.value.endsWith('\n') ? '\n' : '';
+          notesEl.value = `${notesEl.value}${prefix}- ${transcript.trim()}`;
+          autoResizeTextarea(notesEl);
+          updateCurrentNoteField('notes', notesEl.value);
+        }
+      };
+
+      speechRecognition.onerror = (event) => {
+        console.warn('음성 인식 오류:', event.error);
+        if (event.error === 'not-allowed' && !silentMode) {
+          showToast('마이크 권한을 허용해 주세요.', 'error');
+        }
+      };
+
+      speechRecognition.onend = () => {
+        // 녹음 중일 때 브라우저가 음성인식을 자동 중단하면 끊기지 않게 자동 재시작
+        if (isRecordingAudio) {
+          try {
+            speechRecognition.start();
+            return;
+          } catch (e) {}
+        }
+        isListeningSTT = false;
+        btn.classList.add('bg-slate-100', 'dark:bg-zinc-800', 'text-slate-700', 'dark:text-zinc-200');
+        btn.classList.remove('bg-emerald-600', 'text-white');
+        btn.innerHTML = '<i class="fa-solid fa-microphone-lines text-emerald-500"></i><span>실시간 받아쓰기</span>';
+      };
+
+      speechRecognition.start();
+    }
+
+    // ==========================================
+    // 7. AI 회의록 자동 정리/구조화 (Gemini API + 스마트 로컬 폴백)
+    // ==========================================
+    async function runAiMeetingOrganizer() {
+      const note = getCurrentNote();
+      if (!note) return;
+
+      const rawNotes = (note.notes || '').trim();
+      if (!rawNotes) {
+        showToast('먼저 논의 내용 및 메모를 입력해 주세요.', 'warning');
+        document.getElementById('note-notes').focus();
+        return;
+      }
+
+      const btn = document.getElementById('ai-organize-btn');
+      const originalHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>AI 구조화 분석 중...</span>';
+
+      try {
+        const structured = await callGeminiOrLocalFallback(note);
+
+        // 결과 반영
+        if (structured.summaryNotes) {
+          note.notes = structured.summaryNotes;
+          document.getElementById('note-notes').value = structured.summaryNotes;
+          autoResizeTextarea(document.getElementById('note-notes'));
+        }
+        if (structured.decisions) {
+          note.decisions = structured.decisions;
+          document.getElementById('note-decisions').value = structured.decisions;
+          autoResizeTextarea(document.getElementById('note-decisions'));
+        }
+        if (Array.isArray(structured.actionItems) && structured.actionItems.length > 0) {
+          structured.actionItems.forEach((item) => {
+            addActionItem({
+              task: item.task,
+              assignee: item.assignee || '담당자 지정',
+              dueDate: item.dueDate || new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10)
+            });
+          });
+        }
+
+        saveNotes();
+        renderSidebar();
+        showToast('✨ AI 회의록 요약 및 결정사항·액션아이템 추출이 완료되었습니다!');
+      } catch (err) {
+        console.error(err);
+        showToast('정리 중 오류가 발생했습니다.', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+      }
+    }
+
+    async function callGeminiOrLocalFallback(note) {
+      const apiKey = ""; // 런타임 환경 자동 주입 대응
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+
+      const prompt = `당신은 한국어 전문 회의록 서기입니다. 아래 회의 메모를 분석해서:
+1) summaryNotes: 핵심 내용을 깔끔한 불릿 포인트로 요약 정리 (원문 핵심 보존)
+2) decisions: 확정되거나 합의된 결정사항만 불릿 포인트(• )로 정리
+3) actionItems: 실행해야 할 후속 할 일 배열 (task, assignee, dueDate YYYY-MM-DD 형식)
+
+회의 제목: ${note.title || '미정'}
+안건: ${note.agenda || '없음'}
+참석자: ${(note.attendees || []).join(', ') || '미정'}
+원문 메모:
+${note.notes}`;
+
+      const payload = {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: "OBJECT",
+            properties: {
+              summaryNotes: { type: "STRING" },
+              decisions: { type: "STRING" },
+              actionItems: {
+                type: "ARRAY",
+                items: {
+                  type: "OBJECT",
+                  properties: {
+                    task: { type: "STRING" },
+                    assignee: { type: "STRING" },
+                    dueDate: { type: "STRING" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      };
+
+      // Exponential backoff (최대 2회 빠른 시도 후 오프라인 스마트 파서로 즉시 폴백)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const response = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if (response.ok) {
+            const data = await response.json();
+            const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (text) {
+              return JSON.parse(text);
+            }
+          }
+        } catch (e) {
+          // 네트워크/API 키 미설정 시 로컬 지능형 구조화 엔진으로 자동 전환
+        }
+        await new Promise((r) => setTimeout(r, 600 * Math.pow(2, attempt)));
+      }
+
+      // 로컬 한국어 규칙 기반 스마트 구조화 폴백 (API 없이도 100% 동작 보장)
+      return localSmartStructure(note);
+    }
+
+    function localSmartStructure(note) {
+      const lines = note.notes
+        .split('\n')
+        .map((l) => l.replace(/^[-•*]\s*/, '').trim())
+        .filter(Boolean);
+
+      const decisionKeywords = ['결정', '확정', '합의', '하기로', '유지', '승인', '진행하기로', '방향으로'];
+      const actionKeywords = ['까지', '예정', '공유', '작성', '정리', '확인', '반영', '수정', '준비', '검토', '실행'];
+
+      const extractedDecisions = [];
+      const extractedActions = [];
+      const summaryBullets = [];
+
+      const defaultDue = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+
+      lines.forEach((line) => {
+        summaryBullets.push(`• ${line}`);
+
+        if (decisionKeywords.some((kw) => line.includes(kw))) {
+          extractedDecisions.push(`• ${line}`);
+        }
+
+        if (actionKeywords.some((kw) => line.includes(kw))) {
+          // 참석자 이름 매칭 시도
+          let matchedAssignee = '담당자 확인';
+          for (const att of note.attendees || []) {
+            const pureName = att.split('(')[0].trim();
+            if (pureName && line.includes(pureName)) {
+              matchedAssignee = pureName;
+              break;
+            }
+          }
+          extractedActions.push({
+            task: line,
+            assignee: matchedAssignee,
+            dueDate: defaultDue
+          });
+        }
+      });
+
+      const headerSummary = `[핵심 요약]\n${summaryBullets.join('\n')}`;
+      const finalDecisions =
+        extractedDecisions.length > 0
+          ? extractedDecisions.join('\n')
+          : note.decisions || `• ${lines[0] || '주요 안건 논의 완료'}`;
+
+      return {
+        summaryNotes: headerSummary,
+        decisions: finalDecisions,
+        actionItems: extractedActions.slice(0, 5)
+      };
+    }
+
+    // ==========================================
+    // 8. 마크다운 복사 & JSON 백업 / 복원
+    // ==========================================
+    function copyMarkdown() {
+      const note = getCurrentNote();
+      if (!note) return;
+
+      const actionsMd =
+        (note.actionItems || []).length > 0
+          ? note.actionItems
+              .map(
+                (a) =>
+                  `- [${a.done ? 'x' : ' '}] ${a.task || '(내용 없음)'} (담당: ${a.assignee || '미정'} / 마감: ${a.dueDate || '미정'})`
+              )
+              .join('\n')
+          : '- 등록된 액션 아이템 없음';
+
+      const md = `# ${note.title || '제목 없는 회의록'}
+- **카테고리:** ${note.category || '기타'}${note.projectTag ? ` (#${note.projectTag})` : ''}
+- **일시:** ${formatDisplayDate(note.datetime)}
+- **참석자:** ${(note.attendees || []).join(', ') || '미지정'}
+
+## 🎯 핵심 목표 및 안건 (Agenda)
+${note.agenda || '- 없음'}
+
+## 💬 음성 전사 & AI 요약 노트
+${note.notes || '- 없음'}
+
+## ✍️ 내 수기 메모 & 핵심 포인트
+${note.personalMemo || '- 없음'}
+
+## ✅ 핵심 결정사항 (Decisions)
+${note.decisions || '- 없음'}
+
+## 📌 액션 아이템 (Action Items)
+${actionsMd}
+`;
+
+      // iFrame 호환 클립보드 복사 (document.execCommand 사용)
+      const tempTextarea = document.createElement('textarea');
+      tempTextarea.value = md;
+      tempTextarea.style.position = 'fixed';
+      tempTextarea.style.opacity = '0';
+      document.body.appendChild(tempTextarea);
+      tempTextarea.select();
+      try {
+        document.execCommand('copy');
+        showToast('📋 마크다운 형식으로 클립보드에 복사되었습니다!');
+      } catch (e) {
+        showToast('복사에 실패했습니다.', 'error');
+      }
+      document.body.removeChild(tempTextarea);
+    }
+
+    function exportJSON() {
+      const blob = new Blob([JSON.stringify(notes, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const today = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `NoteFlow_회의록백업_${today}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('💾 전체 회의록이 JSON 파일로 백업되었습니다.');
+    }
+
+    function importJSON(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        try {
+          const imported = JSON.parse(e.target.result);
+          if (!Array.isArray(imported)) throw new Error('올바른 백업 파일 형식이 아닙니다.');
+          notes = imported;
+          saveNotes();
+          if (notes.length > 0) selectNote(notes[0].id);
+          renderSidebar();
+          showToast(`✅ 총 ${notes.length}건의 회의록을 복원했습니다!`);
+        } catch (err) {
+          showToast('JSON 백업 파일을 읽는 중 오류가 발생했습니다.', 'error');
+        }
+        event.target.value = '';
+      };
+      reader.readAsText(file);
+    }
+
+    // ==========================================
+    // 9. 유틸리티 (Toast, Confirm Modal, Resize)
+    // ==========================================
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const colors = {
+        success: 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 border-zinc-700 dark:border-zinc-200',
+        warning: 'bg-amber-600 text-white border-amber-500',
+        error: 'bg-rose-600 text-white border-rose-500'
+      };
+      toast.className = `px-4 py-3 rounded-xl text-xs sm:text-sm font-medium shadow-xl border ${colors[type] || colors.success} transition-all duration-300 transform translate-y-2 opacity-0 pointer-events-auto`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('translate-y-2', 'opacity-0');
+        setTimeout(() => toast.remove(), 300);
+      }, 2800);
+    }
+
+    function showConfirmModal(title, message, onConfirm) {
+      const modal = document.getElementById('confirm-modal');
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+
+      const close = () => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      };
+
+      document.getElementById('confirm-cancel').onclick = close;
+      document.getElementById('confirm-ok').onclick = () => {
+        close();
+        onConfirm();
+      };
+    }
+
+    function autoResizeTextarea(el) {
+      if (!el) return;
+      el.style.height = 'auto';
+      el.style.height = el.scrollHeight + 'px';
+    }
+
+    function formatDisplayDate(dtStr) {
+      if (!dtStr) return '';
+      return dtStr.replace('T', ' ');
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+  </script>
+</body>
+</html>
